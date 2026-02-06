@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Skat Scorekeeper</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100">
+  <div class="max-w-5xl mx-auto px-4 py-8">
+    <header class="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+      <div>
+        <h1 class="text-3xl font-bold tracking-tight">Skat Scorekeeper</h1>
+        <p class="text-slate-300">Fast round entry → updates your Google Sheet → instant stats.</p>
+      </div>
+      <div class="flex gap-2">
+        <button id="tabAdd" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700">Add Round</button>
+        <button id="tabStats" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700">Stats</button>
+      </div>
+    </header>
+
+    <div class="mt-6 grid gap-4">
+      <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+        <div class="flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
+          <div class="text-sm text-slate-300">
+            <div><span class="text-slate-400">API:</span> <span id="apiStatus">not configured</span></div>
+            <div class="mt-1"><span class="text-slate-400">Players loaded:</span> <span id="playerCount">0</span></div>
+          </div>
+          <div class="flex flex-col md:flex-row gap-2 w-full md:w-auto">
+            <input id="apiUrl" class="w-full md:w-[34rem] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800" placeholder="Paste Apps Script Web App URL" />
+            <input id="apiToken" class="w-full md:w-[18rem] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800" placeholder="API token" />
+            <button id="btnConnect" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-semibold">Connect</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADD ROUND -->
+      <section id="viewAdd" class="grid gap-4">
+        <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+          <h2 class="text-xl font-semibold">Add a round</h2>
+          <p class="text-slate-300 text-sm mt-1">Check who played, enter points. Unchecked players become “*”.</p>
+
+          <div id="roundForm" class="mt-4 grid gap-3"></div>
+
+          <div class="mt-4 flex items-center gap-3">
+            <button id="btnAppend" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-semibold">
+              Append Round
+            </button>
+            <div id="appendResult" class="text-sm text-slate-300"></div>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+          <h3 class="font-semibold">Quick gimmicks</h3>
+          <ul class="mt-2 text-sm text-slate-300 list-disc list-inside">
+            <li><span class="text-slate-200">MVP</span>: highest total points</li>
+            <li><span class="text-slate-200">Chaos Goblin</span>: most negative single round</li>
+            <li><span class="text-slate-200">Iron Chair</span>: highest attendance</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- STATS -->
+      <section id="viewStats" class="hidden grid gap-4">
+        <div class="grid md:grid-cols-3 gap-4">
+          <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+            <div class="text-slate-400 text-sm">MVP</div>
+            <div id="mvp" class="text-xl font-semibold mt-1">—</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+            <div class="text-slate-400 text-sm">Chaos Goblin</div>
+            <div id="goblin" class="text-xl font-semibold mt-1">—</div>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+            <div class="text-slate-400 text-sm">Iron Chair (attendance)</div>
+            <div id="iron" class="text-xl font-semibold mt-1">—</div>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+          <div class="flex items-center justify-between gap-3">
+            <h2 class="text-xl font-semibold">Leaderboard</h2>
+            <button id="btnRefresh" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700">Refresh</button>
+          </div>
+          <div class="overflow-x-auto mt-3">
+            <table class="w-full text-sm">
+              <thead class="text-slate-400">
+                <tr>
+                  <th class="text-left py-2">Player</th>
+                  <th class="text-right py-2">Total</th>
+                  <th class="text-right py-2">Games</th>
+                  <th class="text-right py-2">Avg / game</th>
+                  <th class="text-right py-2">Best</th>
+                  <th class="text-right py-2">Worst</th>
+                </tr>
+              </thead>
+              <tbody id="leaderRows" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800">
+          <h3 class="text-lg font-semibold">Totals chart</h3>
+          <canvas id="totalsChart" class="mt-3"></canvas>
+        </div>
+      </section>
+    </div>
+  </div>
+
+<script>
+  // --- config persistence ---
+  const LS_URL = "skat_api_url";
+  const LS_TOKEN = "skat_api_token";
+
+  const els = {
+    apiUrl: document.getElementById("apiUrl"),
+    apiToken: document.getElementById("apiToken"),
+    btnConnect: document.getElementById("btnConnect"),
+    apiStatus: document.getElementById("apiStatus"),
+    playerCount: document.getElementById("playerCount"),
+
+    tabAdd: document.getElementById("tabAdd"),
+    tabStats: document.getElementById("tabStats"),
+    viewAdd: document.getElementById("viewAdd"),
+    viewStats: document.getElementById("viewStats"),
+
+    roundForm: document.getElementById("roundForm"),
+    btnAppend: document.getElementById("btnAppend"),
+    appendResult: document.getElementById("appendResult"),
+
+    btnRefresh: document.getElementById("btnRefresh"),
+    leaderRows: document.getElementById("leaderRows"),
+    mvp: document.getElementById("mvp"),
+    goblin: document.getElementById("goblin"),
+    iron: document.getElementById("iron"),
+  };
+
+  let players = [];
+  let totalsChart;
+
+  function setStatus(ok, msg) {
+    els.apiStatus.textContent = msg;
+    els.apiStatus.className = ok ? "text-emerald-400" : "text-rose-400";
+  }
+
+  function showTab(which) {
+    const add = which === "add";
+    els.viewAdd.classList.toggle("hidden", !add);
+    els.viewStats.classList.toggle("hidden", add);
+  }
+
+  els.tabAdd.onclick = () => showTab("add");
+  els.tabStats.onclick = () => showTab("stats");
+
+  async function post(action, body = {}) {
+    const url = els.apiUrl.value.trim();
+    const token = els.apiToken.value.trim();
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ token, action, ...body })
+    });
+    return await res.json();
+  }
+
+  function buildRoundForm() {
+    els.roundForm.innerHTML = "";
+    players.forEach(name => {
+      const row = document.createElement("div");
+      row.className = "grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-950 border border-slate-800";
+
+      row.innerHTML = `
+        <label class="col-span-6 md:col-span-5 flex items-center gap-3">
+          <input type="checkbox" class="h-4 w-4" data-play="${name}" checked />
+          <span class="font-medium">${name}</span>
+        </label>
+        <input
+          class="col-span-6 md:col-span-7 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800"
+          placeholder="points (e.g. 46 or -96)"
+          inputmode="numeric"
+          data-points="${name}"
+        />
+      `;
+      els.roundForm.appendChild(row);
+    });
+  }
+
+  function computeStats(rounds) {
+    const stat = {};
+    players.forEach(p => stat[p] = {
+      total: 0, games: 0, best: -Infinity, worst: Infinity, attendance: 0,
+      worstRound: { value: Infinity, round: null }
+    });
+
+    rounds.forEach(r => {
+      players.forEach(p => {
+        const v = r.scores[p];
+        if (v === "*" || v === null || v === "" || typeof v === "undefined") return;
+        const num = Number(v);
+        if (Number.isNaN(num)) return;
+
+        stat[p].attendance += 1;
+        stat[p].games += 1;
+        stat[p].total += num;
+        stat[p].best = Math.max(stat[p].best, num);
+        stat[p].worst = Math.min(stat[p].worst, num);
+
+        if (num < stat[p].worstRound.value) {
+          stat[p].worstRound = { value: num, round: r.round };
+        }
+      });
+    });
+
+    // Fill empty best/worst
+    players.forEach(p => {
+      if (stat[p].games === 0) {
+        stat[p].best = 0;
+        stat[p].worst = 0;
+      }
+    });
+
+    return stat;
+  }
+
+  function renderLeaderboard(stat) {
+    const rows = players
+      .map(p => ({ p, ...stat[p], avg: stat[p].games ? (stat[p].total / stat[p].games) : 0 }))
+      .sort((a,b) => b.total - a.total);
+
+    els.leaderRows.innerHTML = "";
+    rows.forEach(r => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="py-2 font-medium">${r.p}</td>
+        <td class="py-2 text-right">${r.total.toFixed(0)}</td>
+        <td class="py-2 text-right">${r.games}</td>
+        <td class="py-2 text-right">${r.avg.toFixed(1)}</td>
+        <td class="py-2 text-right">${r.best.toFixed(0)}</td>
+        <td class="py-2 text-right">${r.worst.toFixed(0)}</td>
+      `;
+      els.leaderRows.appendChild(tr);
+    });
+
+    // gimmicks
+    const mvp = rows[0];
+    els.mvp.textContent = mvp ? `${mvp.p} (${mvp.total.toFixed(0)})` : "—";
+
+    const goblin = rows
+      .map(r => ({ p: r.p, value: r.worstRound.value, round: r.worstRound.round }))
+      .sort((a,b) => a.value - b.value)[0];
+    els.goblin.textContent = goblin && goblin.round
+      ? `${goblin.p} (${goblin.value} in round ${goblin.round})`
+      : "—";
+
+    const iron = rows
+      .map(r => ({ p: r.p, attendance: r.attendance }))
+      .sort((a,b) => b.attendance - a.attendance)[0];
+    els.iron.textContent = iron ? `${iron.p} (${iron.attendance})` : "—";
+
+    // chart
+    const labels = rows.map(r => r.p);
+    const data = rows.map(r => r.total);
+
+    const ctx = document.getElementById("totalsChart");
+    if (totalsChart) totalsChart.destroy();
+    totalsChart = new Chart(ctx, {
+      type: "bar",
+      data: { labels, datasets: [{ label: "Total points", data }] },
+      options: {
+        plugins: { legend: { labels: { color: "#cbd5e1" } } },
+        scales: {
+          x: { ticks: { color: "#cbd5e1" }, grid: { color: "rgba(148,163,184,0.15)" } },
+          y: { ticks: { color: "#cbd5e1" }, grid: { color: "rgba(148,163,184,0.15)" } }
+        }
+      }
+    });
+  }
+
+  async function refreshStats() {
+    const resp = await post("data");
+    if (!resp.ok) {
+      setStatus(false, resp.error || "Failed loading data");
+      return;
+    }
+    const stat = computeStats(resp.rounds || []);
+    renderLeaderboard(stat);
+  }
+
+  els.btnConnect.onclick = async () => {
+    localStorage.setItem(LS_URL, els.apiUrl.value.trim());
+    localStorage.setItem(LS_TOKEN, els.apiToken.value.trim());
+
+    try {
+      const resp = await post("players");
+      if (!resp.ok) return setStatus(false, resp.error || "Connect failed");
+      players = resp.players || [];
+      els.playerCount.textContent = String(players.length);
+      buildRoundForm();
+      setStatus(true, "connected");
+      await refreshStats();
+    } catch (e) {
+      setStatus(false, "connection error");
+    }
+  };
+
+  els.btnAppend.onclick = async () => {
+    els.appendResult.textContent = "";
+    const scores = {};
+    players.forEach(p => {
+      const checked = document.querySelector(`[data-play="${CSS.escape(p)}"]`).checked;
+      const raw = document.querySelector(`[data-points="${CSS.escape(p)}"]`).value.trim();
+      scores[p] = checked ? (raw === "" ? 0 : raw) : "*";
+    });
+
+    const resp = await post("appendRound", { scores });
+    if (!resp.ok) {
+      els.appendResult.textContent = "❌ " + (resp.error || "Failed to append");
+      return;
+    }
+    els.appendResult.textContent = `✅ Added as row ${resp.appendedRow}.`;
+    // clear inputs but keep players checked
+    players.forEach(p => document.querySelector(`[data-points="${CSS.escape(p)}"]`).value = "");
+    await refreshStats();
+  };
+
+  els.btnRefresh.onclick = refreshStats;
+
+  // load saved config
+  els.apiUrl.value = localStorage.getItem(LS_URL) || "";
+  els.apiToken.value = localStorage.getItem(LS_TOKEN) || "";
+  if (els.apiUrl.value && els.apiToken.value) {
+    // auto-connect best-effort
+    els.btnConnect.click();
+  } else {
+    setStatus(false, "not configured");
+  }
+</script>
+</body>
+</html>
